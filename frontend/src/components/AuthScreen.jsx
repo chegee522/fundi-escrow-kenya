@@ -1,212 +1,234 @@
-﻿import { useState } from 'react';
-import { ShieldCheck, Phone, Lock, User, Briefcase, AlertCircle, CheckCircle2 } from 'lucide-react';
+﻿import React, { useState } from 'react';
+import { Shield, Phone, Lock, User, Briefcase, AlertCircle, Loader2 } from 'lucide-react';
 import api from '../api';
 
-export default function AuthScreen({ onAuthSuccess }) {
+export default function AuthScreen({ onLogin }) {
   const [isRegister, setIsRegister] = useState(false);
   const [fullName, setFullName] = useState('');
-  const [phoneNumber, setPhoneNumber] = useState('');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState('client');
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const normalizeKenyanPhone = (raw) => {
+    const cleaned = raw.replace(/\s+/g, '');
+    if (cleaned.startsWith('07') || cleaned.startsWith('01')) {
+      return '+254' + cleaned.slice(1);
+    }
+    if (cleaned.startsWith('254')) {
+      return '+' + cleaned;
+    }
+    return cleaned;
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    setSuccessMsg('');
     setLoading(true);
 
-    try {
-      if (isRegister) {
-        await api.post('/auth/register', {
-          full_name: fullName.trim(),
-          phone_number: phoneNumber.trim(),
-          password,
+    // Fallback to DOM input values in case browser autofill skipped onChange
+    const rawPhone = phone || e.target.elements.phone?.value || '';
+    const rawPassword = password || e.target.elements.password?.value || '';
+    const rawName = fullName || e.target.elements.fullName?.value || '';
+
+    const formattedPhone = normalizeKenyanPhone(rawPhone);
+    const endpoint = isRegister ? '/auth/register' : '/auth/login';
+    const payload = isRegister
+      ? {
+          full_name: rawName.trim(),
+          name: rawName.trim(),
+          phone: formattedPhone,
+          phone_number: formattedPhone,
+          password: rawPassword,
           role,
-        });
-        setSuccessMsg('Account created! Sign in with your phone number and password.');
-        setIsRegister(false);
-        setPassword('');
-      } else {
-        const res = await api.post('/auth/login', {
-          phone_number: phoneNumber.trim(),
-          password,
-        });
-        const { token, user } = res.data;
-        sessionStorage.setItem('token', token);
-        sessionStorage.setItem('user', JSON.stringify(user));
-        onAuthSuccess(user);
-      }
+        }
+      : {
+          phone: formattedPhone,
+          phone_number: formattedPhone,
+          password: rawPassword,
+        };
+
+    let responseData;
+
+    try {
+      const response = await api.post(endpoint, payload);
+      responseData = response.data;
     } catch (err) {
-      setError(
-        err.response?.data?.message ||
-          'Could not connect to server. Confirm your backend is running on port 5000.'
-      );
-    } finally {
       setLoading(false);
+      if (err.response?.data?.error) {
+        setError(err.response.data.error);
+      } else if (err.response?.data?.message) {
+        setError(err.response.data.message);
+      } else {
+        setError('Could not connect to server. Confirm your backend is running on port 5000.');
+      }
+      return;
+    }
+
+    setLoading(false);
+
+    const token = responseData?.token;
+    const userObj = responseData?.user || {
+      id: responseData?.id,
+      full_name: responseData?.full_name || rawName,
+      phone: responseData?.phone || responseData?.phone_number || formattedPhone,
+      role: responseData?.role || role,
+    };
+
+    if (!token || !userObj?.role) {
+      setError('Invalid authentication response from server.');
+      return;
+    }
+
+    sessionStorage.setItem('token', token);
+    sessionStorage.setItem('user', JSON.stringify(userObj));
+
+    if (typeof onLogin === 'function') {
+      onLogin(userObj);
     }
   };
 
+  const switchTab = (registerMode) => {
+    setIsRegister(registerMode);
+    setError('');
+  };
+
   return (
-    <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
+    <div className="min-h-[calc(100vh-80px)] flex items-center justify-center px-4 py-10 bg-slate-50">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden">
-        {/* Header Banner */}
-        <div className="bg-emerald-700 text-white p-6 text-center">
-          <div className="w-12 h-12 bg-emerald-600 rounded-xl flex items-center justify-center mx-auto mb-3 shadow-inner">
-            <ShieldCheck className="w-7 h-7 text-white" />
+        {/* Top Green Header */}
+        <div className="bg-emerald-800 px-6 py-8 text-center text-white">
+          <div className="mx-auto mb-3 w-12 h-12 rounded-xl bg-emerald-700/80 border border-emerald-500/40 flex items-center justify-center">
+            <Shield className="w-6 h-6 text-emerald-200" />
           </div>
           <h1 className="text-xl font-bold tracking-tight">Fundi Escrow Kenya</h1>
-          <p className="text-emerald-100 text-xs mt-1">
-            Staged M-Pesa Payment Protection for Clients & Fundis
+          <p className="text-xs text-emerald-100/90 mt-1">
+            Staged M-Pesa Payment Protection for Clients &amp; Fundis
           </p>
         </div>
 
-        {/* Mode Switcher Tabs */}
-        <div className="grid grid-cols-2 border-b border-slate-200 bg-slate-50 text-sm font-medium">
+        {/* Sign In / Create Account Tabs */}
+        <div className="grid grid-cols-2 border-b border-slate-200 text-sm font-semibold">
           <button
             type="button"
-            onClick={() => {
-              setIsRegister(false);
-              setError('');
-              setSuccessMsg('');
-            }}
-            className={`py-3 transition ${
+            onClick={() => switchTab(false)}
+            className={`py-3.5 text-center transition-colors ${
               !isRegister
-                ? 'bg-white text-emerald-700 border-b-2 border-emerald-600 font-semibold'
-                : 'text-slate-500 hover:text-slate-700'
+                ? 'text-emerald-800 border-b-2 border-emerald-700 bg-white'
+                : 'text-slate-500 hover:text-slate-700 bg-slate-50/60'
             }`}
           >
             Sign In
           </button>
           <button
             type="button"
-            onClick={() => {
-              setIsRegister(true);
-              setError('');
-              setSuccessMsg('');
-            }}
-            className={`py-3 transition ${
+            onClick={() => switchTab(true)}
+            className={`py-3.5 text-center transition-colors ${
               isRegister
-                ? 'bg-white text-emerald-700 border-b-2 border-emerald-600 font-semibold'
-                : 'text-slate-500 hover:text-slate-700'
+                ? 'text-emerald-800 border-b-2 border-emerald-700 bg-white'
+                : 'text-slate-500 hover:text-slate-700 bg-slate-50/60'
             }`}
           >
             Create Account
           </button>
         </div>
 
-        {/* Form */}
+        {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           {error && (
-            <div className="flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 text-xs p-3 rounded-lg">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2.5 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs leading-relaxed">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
               <span>{error}</span>
-            </div>
-          )}
-
-          {successMsg && (
-            <div className="flex items-start gap-2 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs p-3 rounded-lg">
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{successMsg}</span>
             </div>
           )}
 
           {isRegister && (
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Full Name
               </label>
               <div className="relative">
-                <User className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
+                  name="fullName"
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder="e.g. Kamau Njoroge"
-                  className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  placeholder="e.g. Kevin Mwangi"
+                  className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
                 />
               </div>
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               Kenyan Phone Number
             </label>
             <div className="relative">
-              <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+              <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="tel"
+                name="phone"
                 required
-                value={phoneNumber}
-                onChange={(e) => setPhoneNumber(e.target.value)}
-                placeholder="+254712345678 or 0712345678"
-                className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="0701351031 or +254701351031"
+                className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 bg-blue-50/40 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Password
+            </label>
+            <div className="relative">
+              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="password"
+                name="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 bg-blue-50/40 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
               />
             </div>
           </div>
 
           {isRegister && (
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Account Role
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setRole('client')}
-                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg border text-xs font-semibold transition ${
-                    role === 'client'
-                      ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
-                      : 'border-slate-300 text-slate-600 hover:bg-slate-50'
-                  }`}
+              <div className="relative">
+                <Briefcase className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <select
+                  name="role"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
                 >
-                  <User className="w-4 h-4" />
-                  Client (Homeowner)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRole('fundi')}
-                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg border text-xs font-semibold transition ${
-                    role === 'fundi'
-                      ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
-                      : 'border-slate-300 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  <Briefcase className="w-4 h-4" />
-                  Fundi (Artisan)
-                </button>
+                  <option value="client">Client (Project Owner / Hiring)</option>
+                  <option value="fundi">Fundi (Artisan / Contractor)</option>
+                </select>
               </div>
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Password
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="********"
-                className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-          </div>
-
           <button
             type="submit"
             disabled={loading}
-            className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-semibold py-2.5 rounded-lg text-sm transition shadow-sm"
+            className="w-full py-2.5 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
+            {loading && <Loader2 className="w-4 h-4 animate-spin" />}
             {loading
-              ? 'Please wait...'
+              ? isRegister
+                ? 'Creating Account...'
+                : 'Signing In...'
               : isRegister
               ? 'Create Account'
               : 'Sign In to Dashboard'}
